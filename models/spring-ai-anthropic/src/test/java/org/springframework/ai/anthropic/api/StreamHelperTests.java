@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
 
 import org.springframework.ai.anthropic.api.AnthropicApi.ChatCompletionResponse;
 import org.springframework.ai.anthropic.api.AnthropicApi.ContentBlock;
@@ -193,6 +194,45 @@ class StreamHelperTests {
 		assertThat(response.type()).isEqualTo("MESSAGE_DELTA");
 		assertThat(response.stopReason()).isEqualTo("end_turn");
 		assertThat(response.usage().outputTokens()).isEqualTo(15);
+	}
+
+	@Test
+	void cacheReadsReportedAtMessageStartSurviveMessageStop() {
+		assertCacheReadsAfterMessageStop("\"cache_read_input_tokens\":50,", "", 50);
+	}
+
+	@Test
+	void cacheReadsReportedAtMessageDeltaSurviveMessageStop() {
+		assertCacheReadsAfterMessageStop("", "\"cache_read_input_tokens\":50,", 50);
+	}
+
+	@Test
+	void cacheReadsInBothFramesAreNotAddedTogether() {
+		assertCacheReadsAfterMessageStop("\"cache_read_input_tokens\":50,", "\"cache_read_input_tokens\":50,", 50);
+	}
+
+	@Test
+	void explicitZeroTerminalCacheReadsReplaceStartCount() {
+		assertCacheReadsAfterMessageStop("\"cache_read_input_tokens\":50,", "\"cache_read_input_tokens\":0,", 0);
+	}
+
+	private void assertCacheReadsAfterMessageStop(String startCacheUsage, String deltaCacheUsage,
+			int expectedCacheReads) {
+		String start = """
+				{"type":"message_start","message":{"id":"msg-1","type":"message","role":"assistant",
+				"model":"test-model","content":[],"usage":{%s"input_tokens":10,"output_tokens":0}}}
+				""".formatted(startCacheUsage);
+		String delta = """
+				{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{%s"output_tokens":15}}
+				""".formatted(deltaCacheUsage);
+		var api = AnthropicApi.builder().apiKey("test").build();
+		var response = api.parseChatCompletionStream(Flux.just(start, delta, "{\"type\":\"message_stop\"}"))
+			.blockLast();
+		assertThat(response).isNotNull();
+		assertThat(response.type()).isEqualTo("MESSAGE_STOP");
+		assertThat(response.usage().inputTokens()).isEqualTo(10);
+		assertThat(response.usage().outputTokens()).isEqualTo(15);
+		assertThat(response.usage().cacheReadInputTokens()).isEqualTo(expectedCacheReads);
 	}
 
 	@Test

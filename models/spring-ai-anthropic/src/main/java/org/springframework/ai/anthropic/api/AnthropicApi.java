@@ -1881,7 +1881,12 @@ public final class AnthropicApi {
 		public record MessageDeltaUsage(
 			@JsonProperty("output_tokens") Integer outputTokens,
 			@JsonProperty("price") String price,
-			@JsonProperty("price_with_discount") String priceWithDiscount) {
+			@JsonProperty("price_with_discount") String priceWithDiscount,
+			@JsonProperty("cache_read_input_tokens") Integer cacheReadInputTokens) {
+
+			public MessageDeltaUsage(Integer outputTokens, String price, String priceWithDiscount) {
+				this(outputTokens, price, priceWithDiscount, null);
+			}
 
 			public MessageDeltaUsage(Integer outputTokens) {
 				this(outputTokens, null, null);
