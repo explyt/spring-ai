@@ -25,6 +25,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Flux;
 
 import org.springframework.ai.model.ModelOptionsUtils;
@@ -64,6 +66,22 @@ class OpenAiToolCallAttributionStreamTest {
 		var result = parse(List.of(frame(call(7, "a", "read", "{")), frame(part(7, "\"p\":")),
 				frame(call(2, "b", "grep", "{")), frame(part(2, "\"q\":")), frame(part(7, "1}")), frame(part(2, "2}"))));
 		assertThat(result).containsExactly(call(null, "a", "read", "{\"p\":1}"), call(null, "b", "grep", "{\"q\":2}"));
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = "{\"q\":1}")
+	void typeOnlySingleOnLatestCallPreservesNameAndArguments(String arguments) {
+		var result = parse(List.of(frame(call(5, "a", "read", "{}")), frame(call(7, "b", "grep", arguments)),
+				frame(new ToolCall(7, null, "function", null))));
+		assertThat(result).containsExactly(call(5, "a", "read", "{}"), call(null, "b", "grep", arguments));
+	}
+
+	@Test
+	void typeOnlySingleWithoutAnOpeningFunctionLeavesItAbsent() {
+		var result = parse(List.of(frame(new ToolCall(7, "b", "function", null)),
+				frame(new ToolCall(7, null, "function", null))));
+		assertThat(result).containsExactly(new ToolCall(null, "b", "function", null));
 	}
 
 	@Test
