@@ -41,7 +41,8 @@ class OpenAiToolCallAttributionStreamTest {
 
 	private final OpenAiApi api = OpenAiApi.builder().apiKey("test").build();
 
-	// One marker per boundary: S = separate frames; B = last arguments and next name together.
+	// One marker per boundary: S = separate frames; B = last arguments and next name
+	// together.
 	@ParameterizedTest(name = "{0}: {1}")
 	@CsvSource({ "V1, SB", "V2, BB", "V3, SS", "V4, SSSB", "V5, BSBS", "V6, B" })
 	void reassemblesVllmCallBoundaries(String fixture, String boundaries) {
@@ -63,8 +64,9 @@ class OpenAiToolCallAttributionStreamTest {
 
 	@Test
 	void interleavedSingleContinuationsUseExplicitSparseIndicesNotTheLastCall() {
-		var result = parse(List.of(frame(call(7, "a", "read", "{")), frame(part(7, "\"p\":")),
-				frame(call(2, "b", "grep", "{")), frame(part(2, "\"q\":")), frame(part(7, "1}")), frame(part(2, "2}"))));
+		var result = parse(
+				List.of(frame(call(7, "a", "read", "{")), frame(part(7, "\"p\":")), frame(call(2, "b", "grep", "{")),
+						frame(part(2, "\"q\":")), frame(part(7, "1}")), frame(part(2, "2}"))));
 		assertThat(result).containsExactly(call(null, "a", "read", "{\"p\":1}"), call(null, "b", "grep", "{\"q\":2}"));
 	}
 
@@ -79,8 +81,8 @@ class OpenAiToolCallAttributionStreamTest {
 
 	@Test
 	void typeOnlySingleWithoutAnOpeningFunctionLeavesItAbsent() {
-		var result = parse(List.of(frame(new ToolCall(7, "b", "function", null)),
-				frame(new ToolCall(7, null, "function", null))));
+		var result = parse(
+				List.of(frame(new ToolCall(7, "b", "function", null)), frame(new ToolCall(7, null, "function", null))));
 		assertThat(result).containsExactly(new ToolCall(null, "b", "function", null));
 	}
 
@@ -108,8 +110,8 @@ class OpenAiToolCallAttributionStreamTest {
 
 	@Test
 	void reusedIndexSingleContinuationStillBelongsToLatestOpening() {
-		var result = parse(List.of(frame(call(7, "a", "read", "{")), frame(part(7, "}")), frame(call(7, "b", "grep", "[")),
-				frame(part(7, "]"))));
+		var result = parse(List.of(frame(call(7, "a", "read", "{")), frame(part(7, "}")),
+				frame(call(7, "b", "grep", "[")), frame(part(7, "]"))));
 		assertThat(result).containsExactly(call(null, "a", "read", "{}"), call(null, "b", "grep", "[]"));
 	}
 
@@ -155,7 +157,8 @@ class OpenAiToolCallAttributionStreamTest {
 
 	@Test
 	void unknownBatchedIndexStillRejectsAfterSingleContinuations() {
-		// The known fragment (1) is followed by a fragment for a call that never opened (3).
+		// The known fragment (1) is followed by a fragment for a call that never opened
+		// (3).
 		assertThatThrownBy(() -> parse(List.of(frame(open(0)), frame(part(0, "{}")), frame(open(1)),
 				frame(part(1, "{}")), frame(part(1, ""), part(3, "{}")))))
 			.isInstanceOf(IllegalStateException.class)
@@ -164,8 +167,8 @@ class OpenAiToolCallAttributionStreamTest {
 
 	@Test
 	void batchedSameIdWithGenuinelyUnknownOpeningIndexIsStillRejected() {
-		assertThatThrownBy(() -> parse(List.of(frame(call(null, "a", "read", "{")),
-				frame(call(5, "a", null, "}"), open(7)))))
+		assertThatThrownBy(
+				() -> parse(List.of(frame(call(null, "a", "read", "{")), frame(call(5, "a", null, "}"), open(7)))))
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("Cannot attribute");
 	}
@@ -188,8 +191,10 @@ class OpenAiToolCallAttributionStreamTest {
 	}
 
 	private List<ToolCall> parse(List<String> frames) {
-		var wire = Flux.fromIterable(frames).concatWithValues(
-				"{\"id\":\"r\",\"model\":\"glm-5.3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}", "[DONE]");
+		var wire = Flux.fromIterable(frames)
+			.concatWithValues(
+					"{\"id\":\"r\",\"model\":\"glm-5.3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}",
+					"[DONE]");
 		var chunk = this.api.parseChatCompletionChunks(wire).single().block(Duration.ofSeconds(5));
 		assertThat(chunk).isNotNull();
 		assertThat(chunk.id()).isEqualTo("r");

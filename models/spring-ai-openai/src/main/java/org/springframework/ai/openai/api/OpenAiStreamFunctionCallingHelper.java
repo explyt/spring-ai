@@ -163,9 +163,9 @@ public class OpenAiStreamFunctionCallingHelper {
 	}
 
 	/**
-	 * The single-fragment merge returns a call with a null index. Keep its known
-	 * routing index on the accumulator, not on the wire object or the shared helper.
-	 * Key by object identity: list position and call ID are not reliable indexes.
+	 * The single-fragment merge returns a call with a null index. Keep its known routing
+	 * index on the accumulator, not on the wire object or the shared helper. Key by
+	 * object identity: list position and call ID are not reliable indexes.
 	 */
 	private static final class AccumulatedCalls extends ArrayList<ToolCall> {
 
@@ -233,11 +233,10 @@ public class OpenAiStreamFunctionCallingHelper {
 		int target = -1;
 		// Check on both passes: replaying a mixed batch must not attach an orphan
 		// to a call just because its public index was dropped by a single merge.
-		if (current.index() != null && !StringUtils.hasText(current.id())
-				&& toolCalls.stream().noneMatch(call -> {
-					Integer index = toolCalls.routingIndex(call);
-					return index == null || current.index().equals(index);
-				})) {
+		if (current.index() != null && !StringUtils.hasText(current.id()) && toolCalls.stream().noneMatch(call -> {
+			Integer index = toolCalls.routingIndex(call);
+			return index == null || current.index().equals(index);
+		})) {
 			throw cannotAttribute(current);
 		}
 		if (current.index() == null) {
@@ -260,8 +259,9 @@ public class OpenAiStreamFunctionCallingHelper {
 				if (current.index().equals(index)) {
 					target = sameId;
 				}
-				else if (useKnownIndexes && owner.index() == null && lastIndexWhere(toolCalls,
-						call -> current.id().equals(call.id()) && current.index().equals(toolCalls.routingIndex(call))) >= 0) {
+				else if (useKnownIndexes && owner.index() == null
+						&& lastIndexWhere(toolCalls, call -> current.id().equals(call.id())
+								&& current.index().equals(toolCalls.routingIndex(call))) >= 0) {
 					// A repeated ID already names two calls. Do not invent a third call
 					// on evidence that was insufficient under the legacy rule.
 					return false;
@@ -277,8 +277,8 @@ public class OpenAiStreamFunctionCallingHelper {
 		else {
 			Predicate<ToolCall> candidate = call -> call.index() == null || current.index().equals(call.index());
 			target = lastIndexWhere(toolCalls, candidate);
-			if (target < 0 || (toolCalls.get(target).index() == null
-					&& toolCalls.stream().filter(candidate).count() > 1)) {
+			if (target < 0
+					|| (toolCalls.get(target).index() == null && toolCalls.stream().filter(candidate).count() > 1)) {
 				throw cannotAttribute(current);
 			}
 		}
