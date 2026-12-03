@@ -17,6 +17,7 @@
 package org.springframework.ai.openai.api;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -113,75 +114,132 @@ public class OpenAiStreamFunctionCallingHelper {
 		List<ChatCompletionMessage.Annotation> annotations = (current.annotations() != null ? current.annotations()
 				: previous.annotations());
 
-		List<ToolCall> toolCalls = new ArrayList<>();
-		ToolCall lastPreviousTooCall = null;
-		if (previous.toolCalls() != null && !previous.toolCalls().isEmpty()) {
-			lastPreviousTooCall = previous.toolCalls().get(previous.toolCalls().size() - 1);
-			if (previous.toolCalls().size() > 1) {
-				toolCalls.addAll(previous.toolCalls().subList(0, previous.toolCalls().size() - 1));
-			}
-		}
-		if (current.toolCalls() != null && !current.toolCalls().isEmpty()) {
+		var toolCalls = new AccumulatedCalls(previous.toolCalls());
+		if (!CollectionUtils.isEmpty(current.toolCalls())) {
 			if (current.toolCalls().size() > 1) {
-				return new ChatCompletionMessage(content, role, name, toolCallId,
-						mergeBatchedToolCalls(previous.toolCalls(), current.toolCalls()), refusal, audioOutput,
-						annotations, reasoningContent, reasoningContent);
-			}
-			var currentToolCall = current.toolCalls().iterator().next();
-			if (StringUtils.hasText(currentToolCall.id())) {
-				if (lastPreviousTooCall != null) {
-					toolCalls.add(lastPreviousTooCall);
+				if (!mergeBatch(toolCalls, current.toolCalls(), true)) {
+					// No explicit owner. Use the old rule for the WHOLE delta: earlier
+					// fragments in it may already have taken a different route.
+					toolCalls = new AccumulatedCalls(previous.toolCalls());
+					mergeBatch(toolCalls, current.toolCalls(), false);
 				}
-				toolCalls.add(currentToolCall);
 			}
 			else {
-				toolCalls.add(merge(lastPreviousTooCall, currentToolCall));
+				mergeSingleToolCall(toolCalls, current.toolCalls().get(0));
 			}
 		}
-		else {
-			if (lastPreviousTooCall != null) {
-				toolCalls.add(lastPreviousTooCall);
-			}
+		else if (!toolCalls.isEmpty() && toolCalls.get(toolCalls.size() - 1) == null) {
+			toolCalls.remove(toolCalls.size() - 1);
 		}
 		return new ChatCompletionMessage(content, role, name, toolCallId, toolCalls, refusal, audioOutput, annotations,
 				reasoningContent, reasoningContent);
 	}
 
+	private void mergeSingleToolCall(AccumulatedCalls calls, ToolCall fragment) {
+		int last = calls.size() - 1;
+		if (last >= 0 && calls.get(last) == null) {
+			calls.remove(last);
+			last = -1;
+		}
+		if (StringUtils.hasText(fragment.id()) || last < 0) {
+			calls.add(fragment);
+			return;
+		}
+		// A single continuation historically went to the last call. Redirect it only
+		// when its explicit index identifies an owner; otherwise keep that fallback.
+		int target = last;
+		if (fragment.index() != null && !fragment.index().equals(calls.routingIndex(calls.get(last)))) {
+			int indexed = calls.uniqueOwner(fragment.index());
+			if (indexed >= 0) {
+				target = indexed;
+			}
+		}
+		ToolCall owner = calls.get(target);
+		Integer index = calls.routingIndex(owner);
+		ToolCall merged = (target != last && fragment.function() == null)
+				? new ToolCall(owner.id(), fragment.type() != null ? fragment.type() : owner.type(), owner.function())
+				: merge(owner, fragment);
+		calls.replace(target, merged, index);
+	}
+
 	/**
-	 * Merges a delta that carries several tool-call fragments at once (some vLLM tool
-	 * parsers batch parallel tool calls this way) into the accumulated tool calls. Used
-	 * only for such deltas, which used to be rejected; a delta with a single fragment
-	 * keeps the id-based merge above unchanged.
-	 * <p>
-	 * A fragment with an {@code index} and an {@code id} continues the tool call that has
-	 * the same id and the same index; otherwise it starts a new tool call (this also
-	 * covers upstreams that reuse one index for every call). A fragment with an
-	 * {@code index} and no {@code id} continues the latest tool call with that index.
-	 * Tool calls continued by single-fragment deltas carry no index (the merge above
-	 * drops it); such a call owns a fragment only if it is the sole possible owner.
-	 * Ambiguous fragments are rejected, as before, rather than silently corrupting
-	 * another call. Fragments without an index follow the id-based rule of the
-	 * single-fragment merge.
+	 * The single-fragment merge returns a call with a null index. Keep its known
+	 * routing index on the accumulator, not on the wire object or the shared helper.
+	 * Key by object identity: list position and call ID are not reliable indexes.
 	 */
-	private List<ToolCall> mergeBatchedToolCalls(List<ToolCall> previous, List<ToolCall> current) {
-		List<ToolCall> toolCalls = new ArrayList<>();
-		if (previous != null) {
-			for (ToolCall toolCall : previous) {
-				if (toolCall != null) {
-					toolCalls.add(toolCall);
+	private static final class AccumulatedCalls extends ArrayList<ToolCall> {
+
+		private transient IdentityHashMap<ToolCall, Integer> hiddenIndexes;
+
+		AccumulatedCalls(List<ToolCall> previous) {
+			if (previous != null) {
+				addAll(previous);
+				if (previous instanceof AccumulatedCalls accumulated && accumulated.hiddenIndexes != null) {
+					this.hiddenIndexes = new IdentityHashMap<>(accumulated.hiddenIndexes);
 				}
 			}
 		}
-		for (ToolCall fragment : current) {
-			if (fragment != null) {
-				mergeBatchedToolCallFragment(toolCalls, fragment);
+
+		Integer routingIndex(ToolCall call) {
+			return call.index() != null || this.hiddenIndexes == null ? call.index() : this.hiddenIndexes.get(call);
+		}
+
+		// A missing index or a reused index is not evidence that the old owner was wrong.
+		int uniqueOwner(Integer index) {
+			int target = -1;
+			for (int i = 0; i < size(); i++) {
+				ToolCall call = get(i);
+				Integer known = call == null ? null : routingIndex(call);
+				if (known == null) {
+					return -1;
+				}
+				if (index.equals(known)) {
+					if (target >= 0) {
+						return -1;
+					}
+					target = i;
+				}
+			}
+			return target;
+		}
+
+		void replace(int position, ToolCall merged, Integer index) {
+			ToolCall previous = set(position, merged);
+			if (this.hiddenIndexes != null) {
+				this.hiddenIndexes.remove(previous);
+			}
+			if (merged.index() == null && index != null) {
+				if (this.hiddenIndexes == null) {
+					this.hiddenIndexes = new IdentityHashMap<>();
+				}
+				this.hiddenIndexes.put(merged, index);
 			}
 		}
-		return toolCalls;
+
 	}
 
-	private void mergeBatchedToolCallFragment(List<ToolCall> toolCalls, ToolCall current) {
+	private boolean mergeBatch(AccumulatedCalls calls, List<ToolCall> fragments, boolean useKnownIndexes) {
+		calls.removeIf(call -> call == null);
+		for (ToolCall fragment : fragments) {
+			if (fragment != null && !mergeBatchedToolCallFragment(calls, fragment, useKnownIndexes)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private boolean mergeBatchedToolCallFragment(AccumulatedCalls toolCalls, ToolCall current,
+			boolean useKnownIndexes) {
 		int target = -1;
+		// Check on both passes: replaying a mixed batch must not attach an orphan
+		// to a call just because its public index was dropped by a single merge.
+		if (current.index() != null && !StringUtils.hasText(current.id())
+				&& toolCalls.stream().noneMatch(call -> {
+					Integer index = toolCalls.routingIndex(call);
+					return index == null || current.index().equals(index);
+				})) {
+			throw cannotAttribute(current);
+		}
 		if (current.index() == null) {
 			// No index: the id-based rule of the single-fragment merge.
 			if (!StringUtils.hasText(current.id()) && !toolCalls.isEmpty()) {
@@ -190,34 +248,49 @@ public class OpenAiStreamFunctionCallingHelper {
 		}
 		else if (StringUtils.hasText(current.id())) {
 			int sameId = lastIndexWhere(toolCalls, toolCall -> current.id().equals(toolCall.id()));
-			if (sameId >= 0 && toolCalls.get(sameId).index() == null) {
-				// Continuation or a new call reusing the id: cannot tell without the
-				// index.
-				throw cannotAttribute(current);
+			if (sameId >= 0) {
+				ToolCall owner = toolCalls.get(sameId);
+				Integer index = useKnownIndexes ? toolCalls.routingIndex(owner) : owner.index();
+				if (index == null) {
+					if (useKnownIndexes) {
+						return false;
+					}
+					throw cannotAttribute(current);
+				}
+				if (current.index().equals(index)) {
+					target = sameId;
+				}
+				else if (useKnownIndexes && owner.index() == null && lastIndexWhere(toolCalls,
+						call -> current.id().equals(call.id()) && current.index().equals(toolCalls.routingIndex(call))) >= 0) {
+					// A repeated ID already names two calls. Do not invent a third call
+					// on evidence that was insufficient under the legacy rule.
+					return false;
+				}
 			}
-			if (sameId >= 0 && current.index().equals(toolCalls.get(sameId).index())) {
-				target = sameId;
+		}
+		else if (useKnownIndexes) {
+			target = toolCalls.uniqueOwner(current.index());
+			if (target < 0) {
+				return false;
 			}
 		}
 		else {
-			// Candidates are the calls with this index and the calls whose index is
-			// unknown. The owner is the latest candidate if its index matches, or the
-			// only candidate; anything else is ambiguous.
-			Predicate<ToolCall> candidate = toolCall -> toolCall.index() == null
-					|| current.index().equals(toolCall.index());
+			Predicate<ToolCall> candidate = call -> call.index() == null || current.index().equals(call.index());
 			target = lastIndexWhere(toolCalls, candidate);
-			if (target < 0
-					|| (toolCalls.get(target).index() == null && toolCalls.stream().filter(candidate).count() > 1)) {
+			if (target < 0 || (toolCalls.get(target).index() == null
+					&& toolCalls.stream().filter(candidate).count() > 1)) {
 				throw cannotAttribute(current);
 			}
 		}
 
 		if (target >= 0) {
-			toolCalls.set(target, mergeKeepingIndex(toolCalls.get(target), withFunction(current)));
+			ToolCall owner = toolCalls.get(target);
+			toolCalls.replace(target, mergeKeepingIndex(owner, withFunction(current)), toolCalls.routingIndex(owner));
 		}
 		else {
 			toolCalls.add(withFunction(current));
 		}
+		return true;
 	}
 
 	private static IllegalStateException cannotAttribute(ToolCall fragment) {
@@ -266,6 +339,9 @@ public class OpenAiStreamFunctionCallingHelper {
 	private ChatCompletionFunction merge(ChatCompletionFunction previous, ChatCompletionFunction current) {
 		if (previous == null) {
 			return current;
+		}
+		if (current == null) {
+			return previous;
 		}
 		String name = (StringUtils.hasText(current.name()) ? current.name() : previous.name());
 		StringBuilder arguments = new StringBuilder();
