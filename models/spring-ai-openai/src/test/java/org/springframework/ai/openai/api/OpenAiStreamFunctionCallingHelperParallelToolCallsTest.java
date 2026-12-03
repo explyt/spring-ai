@@ -36,8 +36,8 @@ import static org.assertj.core.api.Assertions.tuple;
 /**
  * Merging of streamed parallel tool calls in {@link OpenAiStreamFunctionCallingHelper},
  * including upstreams (some vLLM tool parsers) that put several tool-call fragments into
- * a single {@code delta.tool_calls}. Deltas with a single fragment must keep the legacy
- * behaviour exactly; the {@code pinsLegacy*} tests fix it on purpose.
+ * a single {@code delta.tool_calls}. An explicit index can identify a continuation even
+ * when its opening is not the last call; the {@code pinsLegacy*} tests pin compatibility.
  */
 class OpenAiStreamFunctionCallingHelperParallelToolCallsTest {
 
@@ -98,27 +98,23 @@ class OpenAiStreamFunctionCallingHelperParallelToolCallsTest {
 	}
 
 	@Test
-	void rejectsBatchWhenSeveralToolCallsLostTheirIndex() {
-		// The legacy single-fragment merge drops the index of a continued call. With two
-		// such calls the owner of an id-less fragment is unknown, so it is rejected as
-		// before instead of being guessed.
-		assertThatThrownBy(() -> mergeAll(chunk(toolCall(0, "call_a", "read_file", "")),
+	void routesBatchByOpeningIndicesAfterBothCallsHaveSingleContinuations() {
+		var merged = mergeAll(chunk(toolCall(0, "call_a", "read_file", "")),
 				chunk(toolCall(0, null, null, "{\"path\":")), chunk(toolCall(1, "call_b", "grep", "")),
 				chunk(toolCall(1, null, null, "{\"q\":")),
-				chunk(toolCall(0, null, null, "\"a\"}"), toolCall(1, null, null, "\"x\"}"))))
-			.isInstanceOf(IllegalStateException.class)
-			.hasMessageContaining("Cannot attribute");
+				chunk(toolCall(0, null, null, "\"a\"}"), toolCall(1, null, null, "\"x\"}")), finish());
+
+		assertThat(toolCallsOf(merged)).containsExactly(toolCall(0, "call_a", "read_file", "{\"path\":\"a\"}"),
+				toolCall(1, "call_b", "grep", "{\"q\":\"x\"}"));
 	}
 
 	@Test
-	void rejectsBatchedFragmentWithIdOfToolCallThatLostItsIndex() {
-		// Same id, unknown index: a continuation and a new call reusing the id look
-		// alike.
-		assertThatThrownBy(
-				() -> mergeAll(chunk(toolCall(0, "call_a", "read_file", "")), chunk(toolCall(0, null, null, "{\"p\":")),
-						chunk(toolCall(0, "call_a", null, "1}"), toolCall(1, "call_b", "grep", "{}"))))
-			.isInstanceOf(IllegalStateException.class)
-			.hasMessageContaining("Cannot attribute");
+	void continuesBatchedFragmentWithSameIdAndOpeningIndexAfterSingleContinuation() {
+		var merged = mergeAll(chunk(toolCall(0, "call_a", "read_file", "")), chunk(toolCall(0, null, null, "{\"p\":")),
+				chunk(toolCall(0, "call_a", null, "1}"), toolCall(1, "call_b", "grep", "{}")), finish());
+
+		assertThat(toolCallsOf(merged)).containsExactly(toolCall(0, "call_a", "read_file", "{\"p\":1}"),
+				toolCall(1, "call_b", "grep", "{}"));
 	}
 
 	@Test
@@ -213,15 +209,24 @@ class OpenAiStreamFunctionCallingHelperParallelToolCallsTest {
 	}
 
 	@Test
-	void pinsLegacySingleFragmentAfterBatchGoingToLastToolCall() {
-		// A single id-less fragment always continues the last call, whatever its index.
-		// Kept as is: the legacy path cannot tell this apart from ordinary streaming.
+	void routesIndexedSingleAfterBatchToTheMatchingEarlierCall() {
 		var merged = mergeAll(chunk(toolCall(0, "call_a", "read_file", "")),
 				chunk(toolCall(0, null, null, "{\"p\":"), toolCall(1, "call_b", "grep", "{\"q\":1}")),
 				chunk(toolCall(0, null, null, "2}")), finish());
 
-		assertThat(toolCallsOf(merged)).extracting(ToolCall::id, t -> t.function().arguments())
-			.containsExactly(tuple("call_a", "{\"p\":"), tuple("call_b", "{\"q\":1}2}"));
+		assertThat(toolCallsOf(merged)).containsExactly(toolCall(null, "call_a", "read_file", "{\"p\":2}"),
+				toolCall(1, "call_b", "grep", "{\"q\":1}"));
+	}
+
+	@Test
+	void redirectedTypeOnlyFragmentRetainsTheOriginalFunctionObject() {
+		var originalFunction = new ChatCompletionFunction("read", null);
+		var merged = mergeAll(chunk(new ToolCall(5, "a", "function", originalFunction)),
+				chunk(toolCall(7, "b", "grep", "{}")), chunk(new ToolCall(5, null, "function", null)), finish());
+
+		var calls = toolCallsOf(merged);
+		assertThat(calls).containsExactly(toolCall(null, "a", "read", null), toolCall(7, "b", "grep", "{}"));
+		assertThat(calls.get(0).function()).isSameAs(originalFunction);
 	}
 
 	@Test
