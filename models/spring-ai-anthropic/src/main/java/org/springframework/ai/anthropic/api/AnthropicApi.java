@@ -1874,7 +1874,8 @@ public final class AnthropicApi {
 
 		/**
 		 * Message delta usage. The token counts are cumulative totals for the whole
-		 * message; a count that is absent leaves the value from message_start in place.
+		 * message. For the input, cache-write and cache-read counts, one that is absent
+		 * leaves the value from message_start in place.
 		 * @param outputTokens The output tokens.
 		 * @param price The gateway price, if the gateway supplies one.
 		 * @param priceWithDiscount The discounted gateway price, if supplied.
