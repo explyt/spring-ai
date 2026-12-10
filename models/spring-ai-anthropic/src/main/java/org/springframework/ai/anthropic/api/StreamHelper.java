@@ -221,12 +221,17 @@ public class StreamHelper {
 				// inject price/price_with_discount into the terminal message_delta usage.
 				Usage previous = contentBlockReference.get().usage;
 				var delta = messageDeltaEvent.usage();
-				// Some gateways only know cache reads at the end of the stream. Both
-				// frames report cumulative counts; never add them together.
+				// Some gateways only know the input and cache counts at the end of the
+				// stream (message_start then carries 0 or an estimate). Both frames
+				// report cumulative counts: a count present in message_delta replaces
+				// the earlier one, zero included; never add them together.
+				Integer input = delta.inputTokens() != null ? delta.inputTokens() : previous.inputTokens();
+				Integer cacheCreation = delta.cacheCreationInputTokens() != null ? delta.cacheCreationInputTokens()
+						: previous.cacheCreationInputTokens();
 				Integer cacheRead = delta.cacheReadInputTokens() != null ? delta.cacheReadInputTokens()
 						: previous.cacheReadInputTokens();
-				Usage totalUsage = new Usage(previous.inputTokens(), delta.outputTokens(),
-						previous.cacheCreationInputTokens(), cacheRead, delta.price(), delta.priceWithDiscount());
+				Usage totalUsage = new Usage(input, delta.outputTokens(), cacheCreation, cacheRead, delta.price(),
+						delta.priceWithDiscount());
 				contentBlockReference.get().withUsage(totalUsage);
 			}
 		}
