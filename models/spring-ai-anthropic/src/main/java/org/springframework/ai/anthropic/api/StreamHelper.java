@@ -219,11 +219,21 @@ public class StreamHelper {
 			if (messageDeltaEvent.usage() != null) {
 				// Gateway pricing extension: OpenAI-compatible gateways (e.g. OhMyCode)
 				// inject price/price_with_discount into the terminal message_delta usage.
-				Usage totalUsage = new Usage(contentBlockReference.get().usage.inputTokens(),
-						messageDeltaEvent.usage().outputTokens(),
-						contentBlockReference.get().usage.cacheCreationInputTokens(),
-						contentBlockReference.get().usage.cacheReadInputTokens(), messageDeltaEvent.usage().price(),
-						messageDeltaEvent.usage().priceWithDiscount());
+				// Without usage in message_start there is nothing to keep.
+				Usage previous = contentBlockReference.get().usage != null ? contentBlockReference.get().usage
+						: new Usage(null, null, null, null);
+				var delta = messageDeltaEvent.usage();
+				// Some gateways only know the input and cache counts at the end of the
+				// stream (message_start then carries 0 or an estimate). Both frames
+				// report cumulative counts: a count present in message_delta replaces
+				// the earlier one, zero included; never add them together.
+				Integer input = delta.inputTokens() != null ? delta.inputTokens() : previous.inputTokens();
+				Integer cacheCreation = delta.cacheCreationInputTokens() != null ? delta.cacheCreationInputTokens()
+						: previous.cacheCreationInputTokens();
+				Integer cacheRead = delta.cacheReadInputTokens() != null ? delta.cacheReadInputTokens()
+						: previous.cacheReadInputTokens();
+				Usage totalUsage = new Usage(input, delta.outputTokens(), cacheCreation, cacheRead, delta.price(),
+						delta.priceWithDiscount());
 				contentBlockReference.get().withUsage(totalUsage);
 			}
 		}

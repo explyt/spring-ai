@@ -1873,15 +1873,35 @@ public final class AnthropicApi {
 		}
 
 		/**
-		 * Message delta usage.
+		 * Message delta usage. The token counts are cumulative totals for the whole
+		 * message. For the input, cache-write and cache-read counts, one that is absent
+		 * leaves the value from message_start in place.
 		 * @param outputTokens The output tokens.
+		 * @param price The gateway price, if the gateway supplies one.
+		 * @param priceWithDiscount The discounted gateway price, if supplied.
+		 * @param cacheReadInputTokens The input tokens read from the cache.
+		 * @param inputTokens The input tokens that were not read from or written to the
+		 * cache.
+		 * @param cacheCreationInputTokens The input tokens written to the cache.
 		*/
 		@JsonInclude(Include.NON_NULL)
 		@JsonIgnoreProperties(ignoreUnknown = true)
 		public record MessageDeltaUsage(
 			@JsonProperty("output_tokens") Integer outputTokens,
 			@JsonProperty("price") String price,
-			@JsonProperty("price_with_discount") String priceWithDiscount) {
+			@JsonProperty("price_with_discount") String priceWithDiscount,
+			@JsonProperty("cache_read_input_tokens") Integer cacheReadInputTokens,
+			@JsonProperty("input_tokens") Integer inputTokens,
+			@JsonProperty("cache_creation_input_tokens") Integer cacheCreationInputTokens) {
+
+			public MessageDeltaUsage(Integer outputTokens, String price, String priceWithDiscount,
+					Integer cacheReadInputTokens) {
+				this(outputTokens, price, priceWithDiscount, cacheReadInputTokens, null, null);
+			}
+
+			public MessageDeltaUsage(Integer outputTokens, String price, String priceWithDiscount) {
+				this(outputTokens, price, priceWithDiscount, null);
+			}
 
 			public MessageDeltaUsage(Integer outputTokens) {
 				this(outputTokens, null, null);
