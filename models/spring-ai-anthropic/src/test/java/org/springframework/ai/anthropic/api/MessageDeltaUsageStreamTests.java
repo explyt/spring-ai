@@ -229,6 +229,47 @@ class MessageDeltaUsageStreamTests {
 		assertThat(usage.cacheReadInputTokens()).isEqualTo(5000);
 	}
 
+	// --- message_start without a usage object ---
+
+	private static final String START_WITHOUT_USAGE = """
+			{"type":"message_start","message":{"id":"msg-1","type":"message","role":"assistant",
+			"model":"test-model","content":[]}}
+			""";
+
+	@Test
+	void messageStartWithoutUsageTakesInputCountFromMessageDelta() {
+		Usage usage = finalUsage(START_WITHOUT_USAGE, delta("\"input_tokens\":1234,\"output_tokens\":42"), STOP);
+		assertThat(usage.inputTokens()).isEqualTo(1234);
+		assertThat(usage.outputTokens()).isEqualTo(42);
+		assertThat(usage.cacheCreationInputTokens()).isNull();
+		assertThat(usage.cacheReadInputTokens()).isNull();
+	}
+
+	@Test
+	void messageStartWithoutUsageTakesCacheCountsAndPricesFromMessageDelta() {
+		Usage usage = finalUsage(START_WITHOUT_USAGE,
+				delta("\"cache_creation_input_tokens\":300,\"cache_read_input_tokens\":5000,\"output_tokens\":42,"
+						+ "\"price\":\"0.0123\",\"price_with_discount\":\"0.0045\""),
+				STOP);
+		assertThat(usage.inputTokens()).isNull();
+		assertThat(usage.cacheCreationInputTokens()).isEqualTo(300);
+		assertThat(usage.cacheReadInputTokens()).isEqualTo(5000);
+		assertThat(usage.outputTokens()).isEqualTo(42);
+		assertThat(usage.price()).isEqualTo("0.0123");
+		assertThat(usage.priceWithDiscount()).isEqualTo("0.0045");
+	}
+
+	@Test
+	void messageStartWithoutUsageAndMessageDeltaWithOnlyOutputTokensCompletes() {
+		List<ChatCompletionResponse> responses = parse(START_WITHOUT_USAGE, delta("\"output_tokens\":42"), STOP);
+		assertThat(responses).extracting(ChatCompletionResponse::type).contains("MESSAGE_DELTA", "MESSAGE_STOP");
+		Usage usage = responses.get(responses.size() - 1).usage();
+		assertThat(usage.outputTokens()).isEqualTo(42);
+		assertThat(usage.inputTokens()).isNull();
+		assertThat(usage.cacheCreationInputTokens()).isNull();
+		assertThat(usage.cacheReadInputTokens()).isNull();
+	}
+
 	@Test
 	void secondMessageDeltaReplacesFirstInsteadOfAdding() {
 		Usage usage = finalUsage(start("\"input_tokens\":0,\"output_tokens\":0"),
